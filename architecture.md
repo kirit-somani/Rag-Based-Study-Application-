@@ -580,21 +580,25 @@ The following standardized experiment matrix configurations are used for empiric
 
 ### 5.3 Empirical Hypotheses & Trade-off Analysis
 
+| Quadrant | Configuration Archetype | Latency Profile | Precision@5 | Representative Configuration |
+| :--- | :--- | :--- | :--- | :--- |
+| **Q1 (High Precision / Higher Latency)** | Deep Academic Factoid Research | ~2.5s | **94.2%** | **EXP-02**: OpenAI GPT-4o + `bge-small-en-v1.5` |
+| **Q2 (High Precision / Ultra-Low Latency)** | **Optimal Production Default** | **~0.8s** | **88.5%** | **EXP-01**: Groq LPU + `all-MiniLM-L6-v2` |
+| **Q3 (Low Precision / Low Latency)** | Boundary Fragmented | ~0.7s | 65.0% | **EXP-06**: No overlap ($O = 0$) ablation |
+| **Q4 (Low Precision / High Latency)** | Unguarded / Hallucination-Prone | >3.0s | 35.0% | **EXP-05**: Zero-gate ($\tau = 0.0$) ablation |
+
 ```mermaid
-quadrantChart
-    title Retrieval Latency vs. Semantic Precision Trade-off
-    x-axis Low Latency --> High Latency
-    y-axis Low Retrieval Precision --> High Retrieval Precision
-    quadrant-1 High Precision / High Latency (EXP-02: GPT-4o + BGE)
-    quadrant-2 High Precision / Low Latency (EXP-01: Groq + MiniLM - OPTIMAL)
-    quadrant-3 Low Precision / Low Latency (EXP-06: No Overlap)
-    quadrant-4 Low Precision / High Latency (EXP-05: Zero Gate / Noise)
-    "EXP-01 (Default)": [0.25, 0.88]
-    "EXP-02 (Precision)": [0.75, 0.94]
-    "EXP-03 (Synthesis)": [0.45, 0.82]
-    "EXP-04 (Ollama Local)": [0.85, 0.86]
-    "EXP-05 (Zero-Gate)": [0.60, 0.35]
-    "EXP-06 (No Overlap)": [0.20, 0.65]
+flowchart TD
+    subgraph High_Precision ["High Retrieval Precision (>85%)"]
+        EXP01["<b>EXP-01 (Production Default)</b><br/>Groq LPU + MiniLM<br/>Latency: ~0.8s | Precision: 88.5%"]
+        EXP02["<b>EXP-02 (Academic Factoid)</b><br/>OpenAI GPT-4o + BGE<br/>Latency: ~2.5s | Precision: 94.2%"]
+        EXP04["<b>EXP-04 (Air-Gapped Local)</b><br/>Ollama Local + MiniLM<br/>Latency: ~4.2s | Precision: 86.0%"]
+    end
+
+    subgraph Low_Precision ["Degraded / Ablation Modes (<70%)"]
+        EXP06["<b>EXP-06 (No Overlap Ablation)</b><br/>Chunk split loss<br/>Latency: ~0.7s | Precision: 65.0%"]
+        EXP05["<b>EXP-05 (Zero-Gate Ablation)</b><br/>Noise & hallucination risk<br/>Latency: >3.0s | Precision: 35.0%"]
+    end
 ```
 
 1. **Hypothesis 1 (Chunk Boundary Preservation)**: Introducing a 50-character overlap with recursive splitting increases Hit Rate@5 by at least 18% compared to zero overlap ($O = 0$), because boundary sentences containing key definitions are no longer fractured.
@@ -808,18 +812,19 @@ Implemented in `src/evaluation/retrieval_metrics.py`, these metrics evaluate how
 
 Measures the proportion of top-$K$ retrieved chunks that originate from the expected source document:
 
-$$\text{Precision@K} = \frac{\sum_{i=1}^K \mathbb{I}(\text{source}_i = \text{expected\_source})}{K}$$
+$$\text{Precision@K} = \frac{1}{K} \sum_{i=1}^K \mathbb{I}(s_i = s^*)$$
 
 *Where:*
 - $K$ is the number of evaluated top candidates ($K \ge 1$).
 - $\mathbb{I}(\cdot)$ is the indicator function returning $1$ if true, $0$ otherwise.
-- $\text{source}_i$ is the document origin of the $i$-th retrieved chunk.
+- $s_i$ is the document origin of the $i$-th retrieved chunk.
+- $s^*$ is the expected ground-truth target document.
 
 #### 2. Recall@K
 
 Measures whether the expected target source document was successfully retrieved within the top-$K$ candidates:
 
-$$\text{Recall@K} = \min\left(1.0, \sum_{i=1}^K \mathbb{I}(\text{source}_i = \text{expected\_source})\right)$$
+$$\text{Recall@K} = \min\left(1.0, \sum_{i=1}^K \mathbb{I}(s_i = s^*)\right)$$
 
 *Rationale:* In textbook RAG where a concept may be covered in multiple chunks of a single chapter, recovering at least one relevant chunk from the target document constitutes successful retrieval for the generation layer.
 
@@ -827,42 +832,52 @@ $$\text{Recall@K} = \min\left(1.0, \sum_{i=1}^K \mathbb{I}(\text{source}_i = \te
 
 Binary success indicator indicating whether the target source document appeared anywhere in the top-$K$ retrieved list:
 
-$$\text{Hit Rate@K} = \begin{cases} 1 & \text{if } \exists i \in [1, K] \text{ such that } \text{source}_i = \text{expected\_source} \\ 0 & \text{otherwise} \end{cases}$$
+$$\text{Hit Rate@K} = \begin{cases} 1 & \text{if } \exists i \in [1, K] \text{ such that } s_i = s^* \\ 0 & \text{otherwise} \end{cases}$$
 
 #### 4. Mean Reciprocal Rank (MRR)
 
 Evaluates the rank position of the first relevant chunk returned by the retriever:
 
-$$\text{MRR} = \frac{1}{|Q|} \sum_{q=1}^{|Q|} \frac{1}{\operatorname{rank}_q}$$
+$$\text{MRR} = \frac{1}{|Q|} \sum_{q=1}^{|Q|} \frac{1}{\mathrm{rank}_q}$$
 
-*Where* $\operatorname{rank}_q$ is the position of the first relevant chunk for query $q$. If no relevant document is retrieved, $\frac{1}{\operatorname{rank}_q} = 0$.
+*Where* $\mathrm{rank}_q$ is the position of the first relevant chunk for query $q$. If no relevant document is retrieved, $\frac{1}{\mathrm{rank}_q} = 0$.
 
 ### 8.2 Generation & Groundedness Metrics
 
 | Metric | Mathematical / Algorithmic Definition | Target Value | Description |
 | :--- | :--- | :--- | :--- |
 | **Faithfulness / Groundedness** | $\frac{|\text{Claims in Answer supported by Context}|}{|\text{Total Factual Claims in Answer}|}$ | $> 0.95$ | Ensures every statement generated by the LLM is directly traceable to retrieved context chunks. |
-| **Answer Relevance** | $\operatorname{CosineSim}(\mathbf{e}_{\text{answer}}, \mathbf{e}_{\text{query}})$ | $> 0.85$ | Evaluates whether the generated response directly addresses the student's question. |
+| **Answer Relevance** | $\mathrm{CosineSim}(\mathbf{e}_{\mathrm{answer}}, \mathbf{e}_{\mathrm{query}})$ | $> 0.85$ | Evaluates whether the generated response directly addresses the student's question. |
 | **Citation Precision** | $\frac{|\text{Valid Citations (Correct Doc + Page)}|}{|\text{Total Citations Emitted}|}$ | $1.00$ | Ensures no hallucinated page numbers or phantom document references are presented. |
 | **Refusal Accuracy** | $\frac{|\text{Correct Fallback Refusals on Negative Queries}|}{|\text{Total Out-of-Syllabus Queries}|}$ | $1.00$ | Validates that non-syllabus questions trigger the anti-hallucination fallback with zero false assertions. |
 
 ### 8.3 Operational & Computational Efficiency Metrics
 
+| Pipeline Stage | Component | Typical Latency | Cumulative Budget |
+| :--- | :--- | :--- | :--- |
+| **1. Query Processing** | `src/retrieval/query_processor.py` | ~1 ms | 1 ms |
+| **2. Vector Retrieval** | `src/vectorstore/faiss_store.py` (FAISS L2) | ~12 ms | 13 ms |
+| **3. Threshold Gating** | `src/retrieval/score_filter.py` ($\tau = 0.20$) | ~1 ms | 14 ms |
+| **4. Context Formatting** | `src/generation/prompt_templates.py` | ~2 ms | 16 ms |
+| **5. LLM Time-to-First-Token** | Groq Cloud LPU acceleration | ~150 ms | 166 ms |
+| **6. LLM Token Generation** | Streaming response (~250 tokens) | ~1200 ms | ~1370 ms |
+| **7. UI Parsing & Render** | Streamlit DOM update & state sync | ~20 ms | **~1390 ms** |
+
 ```mermaid
-gantt
-    title Typical End-to-End Latency Budget Breakdown (Total ~1.5s)
-    dateFormat X
-    axisFormat %s ms
-    section Retrieval
-    Query Processing (1ms)        :active, 0, 1
-    Vector Search FAISS (12ms)     :active, 1, 13
-    Score Normalization & Gate (1ms):active, 13, 14
-    section Generation
-    Context Assembly (2ms)        :crit, 14, 16
-    LLM Time-to-First-Token (150ms):crit, 16, 166
-    LLM Token Streaming (1200ms)  :crit, 166, 1366
-    section UI Render
-    JSON Parse & UI Render (20ms) :done, 1366, 1386
+flowchart LR
+    subgraph S1 ["Retrieval Phase (~14 ms)"]
+        QP["1. Query Validation<br/><b>~1 ms</b>"] --> VS["2. FAISS Vector Search<br/><b>~12 ms</b>"]
+        VS --> SF["3. Score Filter & Gate<br/><b>~1 ms</b>"]
+    end
+    subgraph S2 ["Generation Phase (~1350 ms)"]
+        CA["4. Context Assembly<br/><b>~2 ms</b>"] --> TTFT["5. Time-to-First-Token<br/><b>~150 ms</b>"]
+        TTFT --> GEN["6. Token Generation<br/><b>~1200 ms</b>"]
+    end
+    subgraph S3 ["UI Render (~20 ms)"]
+        UI["7. JSON / DOM Render<br/><b>~20 ms</b>"]
+    end
+    SF --> CA
+    GEN --> UI
 ```
 
 - **Retrieval Latency ($T_{\text{ret}}$):** Total elapsed time from query arrival to filtered context availability ($T_{\text{ret}} = t_{\text{search}} + t_{\text{filter}} < 25\text{ ms}$).
@@ -887,7 +902,7 @@ flowchart TD
         ScoreNorm --> ThresholdCheck{"Max Score >= tau (0.20)?"}
     end
 
-    ThresholdCheck -- "NO (Out of Syllabus / Unrelated)" --> FallbackRefusal["Deterministic Refusal:\n'I could not find enough information in the uploaded documents to answer this question.'\n(0 LLM Calls, 0 Token Cost, Zero Hallucination)"]
+    ThresholdCheck -- "NO (Out of Syllabus / Unrelated)" --> FallbackRefusal["Deterministic Refusal:<br/>'I could not find enough information in the uploaded documents to answer this question.'<br/>(0 LLM Calls, 0 Token Cost, Zero Hallucination)"]
     
     ThresholdCheck -- "YES (Relevant Chunks Found)" --> Tier_2
 
@@ -959,7 +974,7 @@ When possible, cite the source document and page number based on the metadata in
 
 1. **Negative Constraint Directives:** The model is explicitly forbidden from introducing world knowledge that is absent from the context.
 2. **Fallback Instructions:** If the answer is partially discussed but insufficient to satisfy the question, the prompt mandates the exact fallback phrasing.
-3. **Zero-Temperature Determinism:** All LLM instances are initialized with `temperature = 0.0`, eliminating probabilistic randomness in favor of greedy token selection ($P(\text{token}) = \operatorname{argmax}_i z_i$).
+3. **Zero-Temperature Determinism:** All LLM instances are initialized with `temperature = 0.0`, eliminating probabilistic randomness in favor of greedy token selection ($\arg\max_i z_i$).
 
 ### 9.5 Citation Traceability & Audit Verification
 
