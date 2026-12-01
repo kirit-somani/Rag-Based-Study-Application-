@@ -9,4 +9,4 @@ chunking:
 
 retrieval:
   top_k: 5
-  similarity_threshold: 0.2
+  similarity_threshold: 0.45

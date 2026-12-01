@@ -68,7 +68,7 @@ config = load_config()
 default_chunk_size = config.get("chunking", {}).get("chunk_size", 500)
 default_chunk_overlap = config.get("chunking", {}).get("chunk_overlap", 50)
 default_top_k = config.get("retrieval", {}).get("top_k", 5)
-default_threshold = config.get("retrieval", {}).get("similarity_threshold", 0.20)
+default_threshold = config.get("retrieval", {}).get("similarity_threshold", 0.45)
 
 st.set_page_config(
     page_title=get_ui_text("app", "page_title"),
